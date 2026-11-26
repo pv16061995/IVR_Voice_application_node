@@ -1,0 +1,608 @@
+const { create } = require('xmlbuilder2');
+
+class XmlBuilder {
+    static createResponse(transId) {
+        return create({ version: '1.0', encoding: 'UTF-8' })
+            .ele('app_data', {
+                trans_id: transId || '',
+                app_id: 'app'
+            });
+    }
+
+    // ──────────────────────────────────────────────
+    //  Registration
+    // ──────────────────────────────────────────────
+
+    static register(transId) {
+        return this.createResponse(transId)
+            .att('action', 'register')
+            .ele('prompt', { type: '' }).up()
+            .end({ prettyPrint: true, allowEmptyTags: true });
+    }
+
+    // ──────────────────────────────────────────────
+    //  Call Control
+    // ──────────────────────────────────────────────
+
+    static dial(transId, source, dest, payload = '') {
+        const root = this.createResponse(transId)
+            .att('action', 'dial')
+            .att('source', source || 'dummysource')
+            .att('dest', dest);
+
+        if (payload) {
+            root.att('payload', payload);
+        }
+
+        return root.ele('prompt', { type: '' }).up()
+            .end({ prettyPrint: true, allowEmptyTags: true });
+    }
+
+    static answer(transId, callId) {
+        return this.createResponse(transId)
+            .att('action', 'answer')
+            .att('call_id', callId)
+            .ele('prompt', { type: '' }).up()
+            .end({ prettyPrint: true, allowEmptyTags: true });
+    }
+
+    static rel(transId, callId) {
+        return this.createResponse(transId)
+            .att('action', 'rel')
+            .att('call_id', callId || '')
+            .ele('prompt', { type: '' }).up()
+            .end({ prettyPrint: true, allowEmptyTags: true });
+    }
+
+    // ──────────────────────────────────────────────
+    //  Media — Play
+    //  Supports type: "file" | "url" | "tts"
+    //  files can be a single string or an array (Go: FileName []string)
+    // ──────────────────────────────────────────────
+
+    static play(transId, callId, files, options = {}) {
+        const fileArray = Array.isArray(files) ? files : [files];
+        const fileType = options.type || 'file'; // file | url | tts
+
+        let fileAttrs = '';
+        if (fileType === 'tts') {
+            fileAttrs = `file="${fileArray[0] || ''}"`;
+        } else {
+            fileAttrs = fileArray.map(f => `file="${f}"`).join(' ');
+        }
+
+        let extraAttrs = `type="${fileType}"`;
+        if (fileType === 'tts' && options.voice) {
+            extraAttrs += ` voice="${options.voice}"`;
+        }
+        if (options.bargein) extraAttrs += ` bargein="${options.bargein}"`;
+        if (options.maxdigits) extraAttrs += ` maxdigits="${options.maxdigits}"`;
+        if (options.termchar) extraAttrs += ` termchar="${options.termchar}"`;
+        if (options.timeout) extraAttrs += ` timeout="${options.timeout}"`;
+
+        return `<app_data trans_id="${transId || ''}" app_id="app" action="play" call_id="${callId || ''}"><prompt ${fileAttrs} ${extraAttrs}></prompt></app_data>`;
+    }
+
+    static playstop(transId, callId) {
+        return this.createResponse(transId)
+            .att('action', 'playstop')
+            .att('call_id', callId)
+            .ele('prompt', { type: '' }).up()
+            .end({ prettyPrint: true, allowEmptyTags: true });
+    }
+
+    // ──────────────────────────────────────────────
+    //  Media — Record
+    // ──────────────────────────────────────────────
+
+    static record(transId, callId, recordFile) {
+        return this.createResponse(transId)
+            .att('action', 'record')
+            .att('call_id', callId)
+            .att('record_file', recordFile || '')
+            .ele('prompt', { type: '' }).up()
+            .end({ prettyPrint: true, allowEmptyTags: true });
+    }
+
+    static recordstop(transId, callId) {
+        return this.createResponse(transId)
+            .att('action', 'recordstop')
+            .att('call_id', callId)
+            .ele('prompt', { type: '' }).up()
+            .end({ prettyPrint: true, allowEmptyTags: true });
+    }
+
+    // ──────────────────────────────────────────────
+    //  Media — Speech Recognition
+    // ──────────────────────────────────────────────
+
+    static recognise(transId, callId, options = {}) {
+        const root = this.createResponse(transId)
+            .att('action', 'recognise')
+            .att('call_id', callId);
+
+        const prompt = root.ele('prompt');
+        prompt.att('type', options.type || 'tts');
+        if (options.file) prompt.att('file', options.file);
+        if (options.bargein) prompt.att('bargein', options.bargein);
+        if (options.maxdigits) prompt.att('maxdigits', String(options.maxdigits));
+        if (options.timeout) prompt.att('timeout', String(options.timeout));
+
+        return root.end({ prettyPrint: true, allowEmptyTags: true });
+    }
+
+    // ──────────────────────────────────────────────
+    //  Call Routing — Patch / Unpatch / Transfer / Redirect
+    // ──────────────────────────────────────────────
+
+    static patch(transId, callId, patchCallId) {
+        return this.createResponse(transId)
+            .att('action', 'patch')
+            .att('call_id', callId)
+            .att('patch_callid', patchCallId)
+            .ele('prompt', { type: '' }).up()
+            .end({ prettyPrint: true, allowEmptyTags: true });
+    }
+
+    static unpatch(transId, callId) {
+        return this.createResponse(transId)
+            .att('action', 'unpatch')
+            .att('call_id', callId)
+            .ele('prompt', { type: '' }).up()
+            .end({ prettyPrint: true, allowEmptyTags: true });
+    }
+
+    static transfer(transId, callId, dest) {
+        return this.createResponse(transId)
+            .att('action', 'transfer')
+            .att('call_id', callId)
+            .att('dest', dest || '')
+            .ele('prompt', { type: '' }).up()
+            .end({ prettyPrint: true, allowEmptyTags: true });
+    }
+
+    static redirect(transId, callId, redirNum) {
+        return this.createResponse(transId)
+            .att('action', 'redirect')
+            .att('call_id', callId)
+            .att('redir_num', redirNum || '')
+            .ele('prompt', { type: '' }).up()
+            .end({ prettyPrint: true, allowEmptyTags: true });
+    }
+
+    // ──────────────────────────────────────────────
+    //  Conference
+    // ──────────────────────────────────────────────
+
+    static createconf(transId) {
+        return this.createResponse(transId)
+            .att('action', 'createconf')
+            .ele('prompt', { type: '' }).up()
+            .end({ prettyPrint: true, allowEmptyTags: true });
+    }
+
+    static joinconf(transId, callId, confId) {
+        return this.createResponse(transId)
+            .att('action', 'joinconf')
+            .att('call_id', callId)
+            .att('conf_id', confId || '')
+            .ele('prompt', { type: '' }).up()
+            .end({ prettyPrint: true, allowEmptyTags: true });
+    }
+
+    static leaveconf(transId, callId, confId) {
+        return this.createResponse(transId)
+            .att('action', 'leaveconf')
+            .att('call_id', callId)
+            .att('conf_id', confId || '')
+            .ele('prompt', { type: '' }).up()
+            .end({ prettyPrint: true, allowEmptyTags: true });
+    }
+
+    static deleteconf(transId, confId) {
+        return this.createResponse(transId)
+            .att('action', 'deleteconf')
+            .att('conf_id', confId || '')
+            .ele('prompt', { type: '' }).up()
+            .end({ prettyPrint: true, allowEmptyTags: true });
+    }
+
+    static muteparty(transId, callId, confId) {
+        return this.createResponse(transId)
+            .att('action', 'muteparty')
+            .att('call_id', callId)
+            .att('conf_id', confId || '')
+            .ele('prompt', { type: '' }).up()
+            .end({ prettyPrint: true, allowEmptyTags: true });
+    }
+
+    static unmuteparty(transId, callId, confId) {
+        return this.createResponse(transId)
+            .att('action', 'unmuteparty')
+            .att('call_id', callId)
+            .att('conf_id', confId || '')
+            .ele('prompt', { type: '' }).up()
+            .end({ prettyPrint: true, allowEmptyTags: true });
+    }
+
+    // ──────────────────────────────────────────────
+    //  Error
+    // ──────────────────────────────────────────────
+
+    static error(transId, callId, msg) {
+        return this.createResponse(transId)
+            .att('action', 'error')
+            .att('call_id', callId || '')
+            .att('reason', msg)
+            .ele('prompt', { type: '' }).up()
+            .end({ prettyPrint: true, allowEmptyTags: true });
+    }
+
+    static sanitizePhoneNumber(num) {
+        if (!num) return '';
+        let s = String(num);
+        // If it is a SIP URI, extract the username part before '@'
+        if (s.includes('@')) {
+            s = s.split('@')[0];
+        }
+        // Strip the 'sip:' prefix if present
+        if (s.toLowerCase().startsWith('sip:')) {
+            s = s.substring(4);
+        }
+        s = s.replace(/\D/g, '');
+        if (s.startsWith('91') && s.length === 12) {
+            s = s.substring(2);
+        }
+        return s;
+    }
+
+    // ──────────────────────────────────────────────
+    //  Graph-Based Flow Node → XML
+    // ──────────────────────────────────────────────
+
+    static fromGraphNode(transId, callId, node, context = null) {
+        if (!node) return this.rel(transId, callId);
+
+        const cfg = node.config || {};
+        const callerCli = (context && context.variables && context.variables.source) || '';
+        const sipGwHost = (context && context.variables && context.variables.sip_gw_host) || '';
+
+        switch (node.type) {
+            case 'ivr_menu':
+                return this._buildIvrMenuXml(transId, callId, cfg);
+            case 'play':
+                return this._buildPlayXml(transId, callId, cfg);
+            case 'keypress':
+                return this._buildKeypressXml(transId, callId, cfg);
+            case 'speech':
+                return this._buildSpeechXml(transId, callId, cfg);
+            case 'dial':
+                return this._buildDialNodeXml(transId, callId, cfg, callerCli, sipGwHost);
+            case 'call_patch':
+                return this._buildCallPatchDialXml(transId, callId, cfg, callerCli, sipGwHost);
+            case 'voicemail':
+                return this._buildVoicemailXml(transId, callId, cfg);
+            case 'repeat':
+                return this._buildRepeatXml(transId, callId, cfg);
+            case 'hangup':
+                return this.rel(transId, callId);
+            default:
+                return this.rel(transId, callId);
+        }
+    }
+
+    // ── Graph Node XML Builders ──────────────────
+
+    static _buildIvrMenuXml(transId, callId, cfg) {
+        const timeout = (cfg.timeoutSec !== undefined && cfg.timeoutSec !== null) ? cfg.timeoutSec : (cfg.timeout || 30);
+        const options = { bargein: 'yes', timeout };
+
+        if (cfg.keysToMatch && cfg.keysToMatch.length > 0) {
+            const maxKey = cfg.keysToMatch.reduce((a, b) => a.length > b.length ? a : b, '');
+            options.maxdigits = maxKey.length || 1;
+        } else {
+            options.maxdigits = 1;
+        }
+
+        const files = [];
+        let isOnline = false;
+        let isTts = false;
+        let ttsVoice = 'en-US';
+
+        if (Array.isArray(cfg.messageItems) && cfg.messageItems.length > 0) {
+            for (const item of cfg.messageItems) {
+                const filePath = item.uploadFileUrl || item.selectedAudioUrl || item.selectedAudioPath || item.selectedAudioName || item.uploadTitle || '';
+                if (filePath) {
+                    files.push(filePath);
+                } else if (item.type === 'tts' && item.ttsText) {
+                    files.push(item.ttsText);
+                    isTts = true;
+                    if (item.language) ttsVoice = item.language;
+                }
+                if (item.selectedAudioSource === 'online') {
+                    isOnline = true;
+                }
+            }
+        }
+
+        if (files.length === 0) {
+            files.push('');
+        }
+
+        if (isTts && files.length === 1) {
+            options.type = 'tts';
+            options.voice = ttsVoice;
+        } else {
+            options.type = isOnline ? 'url' : 'file';
+        }
+
+        return this.play(transId, callId, files, options);
+    }
+
+    static _buildPlayXml(transId, callId, cfg) {
+        const options = { bargein: 'no', timeout: 30 };
+        const files = [];
+        let isOnline = false;
+        let isTts = false;
+        let ttsVoice = cfg.language || 'en-US';
+
+        if (Array.isArray(cfg.messageItems) && cfg.messageItems.length > 0) {
+            for (const item of cfg.messageItems) {
+                const filePath = item.uploadFileUrl || item.selectedAudioUrl || item.selectedAudioPath || item.uploadTitle || '';
+                if (filePath) {
+                    files.push(filePath);
+                } else if (item.type === 'tts' && item.ttsText) {
+                    files.push(item.ttsText);
+                    isTts = true;
+                    if (item.language) ttsVoice = item.language;
+                }
+                if (item.selectedAudioSource === 'online') {
+                    isOnline = true;
+                }
+            }
+        } else if (cfg.messageSource === 'tts') {
+            options.type = 'tts';
+            options.voice = cfg.language || 'en-US';
+            return this.play(transId, callId, cfg.ttsText || '', options);
+        } else {
+            const file = cfg.selectedAudioPath || cfg.selectedAudioUrl || cfg.uploadFileUrl || '';
+            if (file) files.push(file);
+            if (cfg.selectedAudioSource === 'online') isOnline = true;
+        }
+
+        if (files.length === 0) {
+            files.push('');
+        }
+
+        if (isTts && files.length === 1) {
+            options.type = 'tts';
+            options.voice = ttsVoice;
+        } else {
+            options.type = isOnline ? 'url' : 'file';
+        }
+
+        return this.play(transId, callId, files, options);
+    }
+
+    static _buildKeypressXml(transId, callId, cfg) {
+        const options = { bargein: 'yes', timeout: 30 };
+        const capture = (cfg.userInput && cfg.userInput.capture) || {};
+
+        options.maxdigits = capture.maxLength || 20;
+        if (capture.terminator) options.termchar = capture.terminator;
+
+        // --- Resolve prompt from messageItems first (same logic as _buildPlayXml) ---
+        const files = [];
+        let isOnline = false;
+        let isTts = false;
+        let ttsVoice = cfg.language || 'en-US';
+
+        if (Array.isArray(cfg.messageItems) && cfg.messageItems.length > 0) {
+            for (const item of cfg.messageItems) {
+                const filePath = item.uploadFileUrl || item.selectedAudioUrl || item.selectedAudioPath || item.uploadTitle || '';
+                if (filePath) {
+                    files.push(filePath);
+                } else if (item.type === 'tts' && item.ttsText) {
+                    files.push(item.ttsText);
+                    isTts = true;
+                    if (item.language) ttsVoice = item.language;
+                }
+                if (item.selectedAudioSource === 'online') {
+                    isOnline = true;
+                }
+            }
+        }
+
+        if (files.length > 0) {
+            // messageItems resolved — use them
+            if (isTts && files.length === 1) {
+                options.type = 'tts';
+                options.voice = ttsVoice;
+            } else {
+                options.type = isOnline ? 'url' : 'file';
+            }
+            return this.play(transId, callId, files, options);
+        }
+
+        // --- Fallback: top-level messageSource / ttsText ---
+        if (cfg.messageSource === 'tts') {
+            options.type = 'tts';
+            options.voice = cfg.language || 'en-US';
+            return this.play(transId, callId, cfg.ttsText || '', options);
+        }
+
+        const file = cfg.selectedAudioPath || cfg.selectedAudioUrl || cfg.uploadFileUrl || '';
+        options.type = cfg.selectedAudioSource === 'online' ? 'url' : 'file';
+        return this.play(transId, callId, file, options);
+    }
+
+    static _buildSpeechXml(transId, callId, cfg) {
+        const options = { bargein: 'yes', timeout: 30 };
+        const capture = (cfg.userInput && cfg.userInput.capture) || {};
+
+        options.maxdigits = capture.maxLength || 20;
+
+        // --- Resolve prompt from messageItems first ---
+        const files = [];
+        let isOnline = false;
+        let isTts = false;
+        let ttsVoice = cfg.language || 'en-US';
+
+        if (Array.isArray(cfg.messageItems) && cfg.messageItems.length > 0) {
+            for (const item of cfg.messageItems) {
+                const filePath = item.uploadFileUrl || item.selectedAudioUrl || item.selectedAudioPath || item.uploadTitle || '';
+                if (filePath) {
+                    files.push(filePath);
+                } else if (item.type === 'tts' && item.ttsText) {
+                    files.push(item.ttsText);
+                    isTts = true;
+                    if (item.language) ttsVoice = item.language;
+                }
+                if (item.selectedAudioSource === 'online') {
+                    isOnline = true;
+                }
+            }
+        }
+
+        if (files.length > 0) {
+            if (isTts && files.length === 1) {
+                options.type = 'tts';
+                options.voice = ttsVoice;
+            } else {
+                options.type = isOnline ? 'url' : 'file';
+            }
+            return this.play(transId, callId, files, options);
+        }
+
+        // --- Fallback: top-level messageSource / ttsText ---
+        if (cfg.messageSource === 'tts') {
+            options.type = 'tts';
+            options.voice = cfg.language || 'en-US';
+            return this.play(transId, callId, cfg.ttsText || '', options);
+        }
+
+        const file = cfg.selectedAudioPath || cfg.selectedAudioUrl || cfg.uploadFileUrl || '';
+        options.type = cfg.selectedAudioSource === 'online' ? 'url' : 'file';
+        return this.play(transId, callId, file, options);
+    }
+
+    static _buildDialNodeXml(transId, callId, cfg, callerCli = '', sipGwHost = '') {
+        const sanitized = this.sanitizePhoneNumber(cfg.number);
+        const host = sipGwHost || process.env.SIP_GW || '1.1.1.1';
+        const dest = `sip:${sanitized}@${host}`;
+        const source = cfg.callerId || callerCli || callId;
+        return this.dial(transId, source, dest);
+    }
+
+    static _buildCallPatchDialXml(transId, callId, cfg, callerCli = '', sipGwHost = '') {
+        const sanitized = this.sanitizePhoneNumber(cfg.patchToNumber);
+        const host = sipGwHost || process.env.SIP_GW || '1.1.1.1';
+        const dest = `sip:${sanitized}@${host}`;
+        const source = cfg.cliId || callerCli || callId;
+        return this.dial(transId, source, dest);
+    }
+
+    static _buildVoicemailXml(transId, callId, cfg) {
+        const recordFile = `/var/lib/voicemail/${transId}.wav`;
+        return this.record(transId, callId, recordFile);
+    }
+
+    static buildMessageXml(transId, callId, msg) {
+        if (!msg) return this.play(transId, callId, '', { bargein: 'no', timeout: 30 });
+        const options = { bargein: 'no', timeout: 30 };
+        const files = [];
+        let isTts = false;
+        let ttsVoice = msg.language || 'en-US';
+
+        if (Array.isArray(msg.messageItems) && msg.messageItems.length > 0) {
+            for (const item of msg.messageItems) {
+                const filePath = item.uploadFileUrl || item.selectedAudioUrl || item.selectedAudioPath || item.selectedAudioName || item.uploadTitle || '';
+                if (filePath) {
+                    files.push(filePath);
+                } else if ((item.type === 'tts' || !item.type) && item.ttsText) {
+                    files.push(item.ttsText);
+                    isTts = true;
+                    if (item.language) ttsVoice = item.language;
+                }
+            }
+        } else if (msg.messageSource === 'tts' && msg.ttsText) {
+            options.type = 'tts';
+            options.voice = msg.language || 'en-US';
+            return this.play(transId, callId, msg.ttsText, options);
+        } else {
+            const filePath = msg.selectedAudioPath || msg.selectedAudioUrl || msg.uploadFileUrl || '';
+            if (filePath) files.push(filePath);
+        }
+
+        const validFiles = files.filter(f => f && String(f).trim() !== '');
+        if (validFiles.length === 0) {
+            return this.rel(transId, callId);
+        }
+
+        if (isTts && validFiles.length === 1) {
+            options.type = 'tts';
+            options.voice = ttsVoice;
+            return this.play(transId, callId, validFiles[0], options);
+        }
+
+        options.type = msg.selectedAudioSource === 'online' ? 'url' : 'file';
+        return this.play(transId, callId, validFiles, options);
+    }
+
+    static _buildRepeatXml(transId, callId, cfg) {
+        const msg = cfg.entryMessage || cfg;
+        const options = { bargein: 'yes', timeout: cfg.timeoutSec || 30 };
+        if (cfg.keysToMatch && cfg.keysToMatch.length > 0) {
+            const maxKey = cfg.keysToMatch.reduce((a, b) => a.length > b.length ? a : b, '');
+            options.maxdigits = maxKey.length || 1;
+        } else {
+            options.maxdigits = 1;
+        }
+
+        const files = [];
+        let isOnline = false;
+        let isTts = false;
+        let ttsVoice = (msg && msg.language) || cfg.language || 'en-US';
+
+        if (msg && Array.isArray(msg.messageItems) && msg.messageItems.length > 0) {
+            for (const item of msg.messageItems) {
+                const filePath = item.uploadFileUrl || item.selectedAudioUrl || item.selectedAudioPath || item.selectedAudioName || item.uploadTitle || '';
+                if (filePath) {
+                    files.push(filePath);
+                } else if (item.type === 'tts' && item.ttsText) {
+                    files.push(item.ttsText);
+                    isTts = true;
+                    if (item.language) ttsVoice = item.language;
+                }
+                if (item.selectedAudioSource === 'online') {
+                    isOnline = true;
+                }
+            }
+        }
+
+        const validFiles = files.filter(f => f && String(f).trim() !== '');
+        if (validFiles.length === 0) {
+            const fallbackFile = (msg && (msg.selectedAudioPath || msg.selectedAudioUrl || msg.uploadFileUrl)) || cfg.selectedAudioPath || cfg.selectedAudioUrl || cfg.uploadFileUrl || '';
+            if (fallbackFile) validFiles.push(fallbackFile);
+        }
+
+        if (isTts && validFiles.length === 1) {
+            options.type = 'tts';
+            options.voice = ttsVoice;
+        } else {
+            options.type = isOnline ? 'url' : 'file';
+        }
+
+        return this.play(transId, callId, validFiles, options);
+    }
+    sanitizePhoneNumber(num) {
+        return XmlBuilder.sanitizePhoneNumber(num);
+    }
+}
+
+XmlBuilder.prototype.sanitizePhoneNumber = XmlBuilder.sanitizePhoneNumber;
+XmlBuilder.sanitizePhoneNumber = XmlBuilder.sanitizePhoneNumber;
+
+module.exports = XmlBuilder;
+module.exports.sanitizePhoneNumber = XmlBuilder.sanitizePhoneNumber;
+

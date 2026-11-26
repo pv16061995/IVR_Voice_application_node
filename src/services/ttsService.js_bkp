@@ -1,0 +1,293 @@
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const googleTTS = require('google-tts-api');
+const logger = require('pino')();
+
+// Define where the generated audio files will be stored (NFS directory accessible by dialer gateway)
+const TTS_CACHE_DIR = process.env.TTS_CACHE_DIR || '/home/test_nfs';
+
+class TTSService {
+    constructor() {
+        // Ensure cache directory exists
+        if (!fs.existsSync(TTS_CACHE_DIR)) {
+            try {
+                fs.mkdirSync(TTS_CACHE_DIR, { recursive: true });
+            } catch (e) {
+                // Ignore permission error if directory is managed externally / NFS mount
+            }
+        }
+    }
+
+    /**
+     * Formats text/numbers for optimal TTS playback based on variableType and language.
+     * 
+     * @param {string} text - Raw text or number (e.g. "1234")
+     * @param {string} variableType - e.g., 'numeric', 'digits', 'number', 'amount', 'currency', 'spoken', 'text', 'date', 'date_dmy', 'alphanumeric'
+     * @param {string} language - e.g., 'en', 'hi', 'en-US'
+     * @returns {string} - Formatted text ready for TTS synthesis
+     */
+    formatTextForTts(text, variableType = 'text', language = 'en') {
+        if (!text) return '';
+        const strText = String(text).trim();
+        const normType = String(variableType || '').toLowerCase().trim();
+        const langCode = (language || 'en').split('-')[0].toLowerCase();
+
+        // 1. DIGITS / NUMERIC / ALPHANUMERIC: Read digit by digit / char by char (e.g. "1234" -> "1 2 3 4")
+        if (normType === 'digits' || normType === 'digit' || normType === 'numeric' || normType === 'number_digits' || normType === 'alphanumeric') {
+            return strText.replace(/(.)/g, '$1 ').replace(/\s+/g, ' ').trim();
+        }
+
+        // 2. NUMBER / AMOUNT / CURRENCY / SPOKEN / WHOLE: Multilingual cardinal numbers & currency
+        if (normType === 'number' || normType === 'amount' || normType === 'currency' || normType === 'whole' || normType === 'spoken' || normType === 'english') {
+            if (/^\d+(\.\d+)?$/.test(strText)) {
+                if (langCode === 'en') {
+                    const words = this.numberToWords(strText);
+                    if (words) {
+                        if (normType === 'amount' || normType === 'currency') {
+                            return `${words} rupees`;
+                        }
+                        return words;
+                    }
+                } else {
+                    // For Indian & Foreign languages (mr, hi, gu, ta, te, kn, ml, bn, pa, it, es), Google TTS natively pronounces numbers in the target language.
+                    if (normType === 'amount' || normType === 'currency') {
+                        const currencySuffixMap = {
+                            hi: 'रुपये',
+                            mr: 'रुपये',
+                            gu: 'રૂપિયા',
+                            bn: 'টাকা',
+                            ta: 'ரூபாய்',
+                            te: 'రూపాయలు',
+                            kn: 'ರೂಪಾಯಿ',
+                            ml: 'രൂപ',
+                            pa: 'ਰੁਪਏ',
+                            it: 'euro',
+                            es: 'euros'
+                        };
+                        const suffix = currencySuffixMap[langCode] || 'rupees';
+                        return `${strText} ${suffix}`;
+                    }
+                    return strText;
+                }
+            }
+            return strText;
+        }
+
+        // 3. DATE: Multilingual date spoken output (handles Excel serials, ISO strings, date_iso, date_dmy)
+        if (normType === 'date' || normType.startsWith('date_')) {
+            try {
+                let d;
+
+                // Case A: Excel Serial Number (e.g. 46270 or 46270.25)
+                const numVal = Number(strText);
+                if (!isNaN(numVal) && numVal > 25000 && numVal < 100000) {
+                    d = new Date(Math.round((numVal - 25569) * 86400 * 1000));
+                }
+
+                // Case B: Full ISO string with timestamp (e.g. 2026-09-05T00:00:00.000Z)
+                if (!d || isNaN(d.getTime())) {
+                    if (strText.includes('T') || strText.includes('Z')) {
+                        const parsed = new Date(strText);
+                        if (!isNaN(parsed.getTime())) {
+                            d = parsed;
+                        }
+                    }
+                }
+
+                // Case C: Formatted date strings (date_iso: YYMMDD/YYYYMMDD, date_dmy: DDMMYY/DDMMYYYY)
+                if (!d || isNaN(d.getTime())) {
+                    const cleanStr = strText.replace(/[\s\./-]/g, '');
+
+                    if (normType === 'date_iso') {
+                        if (/^\d{6}$/.test(cleanStr)) {
+                            const yy = parseInt(cleanStr.substring(0, 2), 10);
+                            const mm = parseInt(cleanStr.substring(2, 4), 10) - 1;
+                            const dd = parseInt(cleanStr.substring(4, 6), 10);
+                            d = new Date(2000 + yy, mm, dd);
+                        } else if (/^\d{8}$/.test(cleanStr)) {
+                            const yyyy = parseInt(cleanStr.substring(0, 4), 10);
+                            const mm = parseInt(cleanStr.substring(4, 6), 10) - 1;
+                            const dd = parseInt(cleanStr.substring(6, 8), 10);
+                            d = new Date(yyyy, mm, dd);
+                        }
+                    } else if (normType === 'date_dmy') {
+                        if (/^\d{6}$/.test(cleanStr)) {
+                            const dd = parseInt(cleanStr.substring(0, 2), 10);
+                            const mm = parseInt(cleanStr.substring(2, 4), 10) - 1;
+                            const yy = parseInt(cleanStr.substring(4, 6), 10);
+                            d = new Date(2000 + yy, mm, dd);
+                        } else if (/^\d{8}$/.test(cleanStr)) {
+                            const dd = parseInt(cleanStr.substring(0, 2), 10);
+                            const mm = parseInt(cleanStr.substring(2, 4), 10) - 1;
+                            const yyyy = parseInt(cleanStr.substring(4, 8), 10);
+                            d = new Date(yyyy, mm, dd);
+                        }
+                    }
+                }
+
+                // Case D: Fallback parsing for strings with separators like 2026-12-15 or 15-12-2026 or 2026/09/05
+                if (!d || isNaN(d.getTime())) {
+                    let parts = strText.split(/[-/.]/);
+                    if (parts.length === 3) {
+                        if (parts[0].length === 4) {
+                            // YYYY-MM-DD or YYYY/MM/DD
+                            d = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
+                        } else if (parts[2].length === 4 || parts[2].length === 2) {
+                            let y = parseInt(parts[2], 10);
+                            if (y < 100) y += 2000;
+                            if (normType === 'date_dmy' || parseInt(parts[0], 10) > 12) {
+                                d = new Date(y, parseInt(parts[1], 10) - 1, parseInt(parts[0], 10));
+                            } else {
+                                d = new Date(y, parseInt(parts[0], 10) - 1, parseInt(parts[1], 10));
+                            }
+                        }
+                    }
+                }
+
+                if (!d || isNaN(d.getTime())) {
+                    d = new Date(strText);
+                }
+
+                if (d && !isNaN(d.getTime())) {
+                    const localeMap = {
+                        'en-us': 'en-US',
+                        'en-in': 'en-IN',
+                        'it-it': 'it-IT',
+                        'es-es': 'es-ES',
+                        'hi-in': 'hi-IN',
+                        'kn-in': 'kn-IN',
+                        'te-in': 'te-IN',
+                        'ta-in': 'ta-IN',
+                        'ml-in': 'ml-IN',
+                        'bn-in': 'bn-IN',
+                        'gu-in': 'gu-IN',
+                        'pa-in': 'pa-IN',
+                        'mr-in': 'mr-IN'
+                    };
+                    const normLang = String(language || 'en-US').trim().toLowerCase();
+                    const locale = localeMap[normLang] || (langCode === 'en' ? 'en-US' : `${langCode}-IN`);
+                    const options = { year: 'numeric', month: 'long', day: 'numeric' };
+                    return d.toLocaleDateString(locale, options);
+                }
+            } catch (e) { }
+            return strText;
+        }
+
+        // Default / ANY / TEXT: return text as is
+        return strText;
+    }
+
+    /**
+     * Generate an audio file from text and return its absolute path.
+     * Uses deterministic hashing to cache previously generated phrases and eliminate delays.
+     * 
+     * @param {string} text - The fully resolved text to be spoken
+     * @param {string} language - e.g., 'en', 'hi', 'en-US'
+     * @param {string} variableType - e.g., 'digits', 'numeric', 'number', 'amount', 'text'
+     * @param {string} speechRate - e.g., 'low', 'medium', 'high'
+     * @returns {Promise<string>} - Absolute path to the generated audio file
+     */
+    async getAudioFile(text, language = 'en', variableType = 'text', speechRate = 'medium') {
+        if (!text) return '';
+
+        const formattedText = this.formatTextForTts(text, variableType, language);
+        if (!formattedText) return '';
+
+        // Extract base language code (e.g. 'en-US' -> 'en') for google-tts-api compatibility
+        const langCode = language.split('-')[0];
+        const normRate = String(speechRate || 'medium').toLowerCase().trim();
+        const isSlow = normRate === 'low' || normRate === 'slow' || normRate === 'slower';
+
+        // 1. Create a deterministic hash of the formatted text + language + speechRate
+        const hashInput = `${langCode}|${normRate}|${formattedText}`;
+        const hash = crypto.createHash('md5').update(hashInput).digest('hex');
+
+        // Use .mp3 as google-tts-api returns base64 mp3 data by default
+        const fileName = `${hash}.mp3`;
+        const filePath = path.join(TTS_CACHE_DIR, fileName);
+
+        // 2. Check aggressive disk cache
+        // If the exact phrase was generated before, return it instantly (0 delay)
+        if (fs.existsSync(filePath)) {
+            logger.debug({ hash, formattedText: formattedText.substring(0, 20), speechRate: normRate }, 'TTS Cache Hit (0 delay)');
+            return filePath;
+        }
+
+        // 3. Cache Miss: Generate on-the-fly using Google Translate TTS
+        try {
+            logger.info({ hash, formattedText: formattedText.substring(0, 20), speechRate: normRate }, 'TTS Cache Miss — Generating audio...');
+
+            // google-tts-api supports up to 200 chars per request.
+            // getAudioBase64 returns a base64 encoded MP3 string.
+            const base64Audio = await googleTTS.getAudioBase64(formattedText, {
+                lang: langCode,
+                slow: isSlow,
+                host: 'https://translate.google.com',
+                timeout: 5000
+            });
+
+            // Decode base64 and write directly to disk
+            const buffer = Buffer.from(base64Audio, 'base64');
+            try {
+                fs.writeFileSync(filePath, buffer);
+                return filePath;
+            } catch (wErr) {
+                const fallbackDir = '/tmp/voice_obd_tts_cache';
+                if (!fs.existsSync(fallbackDir)) fs.mkdirSync(fallbackDir, { recursive: true });
+                const fallbackPath = path.join(fallbackDir, fileName);
+                fs.writeFileSync(fallbackPath, buffer);
+                return fallbackPath;
+            }
+        } catch (err) {
+            logger.error({ err, text: formattedText }, 'Failed to generate TTS audio');
+            // Graceful fallback: return empty if synthesis fails
+            return '';
+        }
+    }
+
+    /**
+     * Converts numeric string to spoken English words (e.g. 123 -> "one hundred twenty-three", 987 -> "nine hundred eighty-seven").
+     * 
+     * @param {string|number} numStr - Number or numeric string
+     * @returns {string} - Words representation
+     */
+    numberToWords(numStr) {
+        const ones = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'];
+        const tens = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
+        
+        function convertLessThanThousand(n) {
+            if (n === 0) return '';
+            if (n < 20) return ones[n];
+            if (n < 100) return tens[Math.floor(n / 10)] + (n % 10 !== 0 ? '-' + ones[n % 10] : '');
+            return ones[Math.floor(n / 100)] + ' hundred' + (n % 100 !== 0 ? ' ' + convertLessThanThousand(n % 100) : '');
+        }
+
+        const [intPart, decPart] = String(numStr).trim().split('.');
+        let num = parseInt(intPart, 10);
+        if (isNaN(num)) return String(numStr);
+        if (num === 0) return 'zero';
+
+        const thousands = ['', 'thousand', 'million', 'billion'];
+        let word = '';
+        let i = 0;
+
+        while (num > 0) {
+            if (num % 1000 !== 0) {
+                word = convertLessThanThousand(num % 1000) + (thousands[i] ? ' ' + thousands[i] : '') + (word ? ' ' + word : '');
+            }
+            num = Math.floor(num / 1000);
+            i++;
+        }
+        word = word.trim();
+
+        if (decPart) {
+            const decWords = decPart.split('').map(d => ones[parseInt(d, 10)] || 'zero').join(' ');
+            word += ' point ' + decWords;
+        }
+        return word;
+    }
+}
+
+module.exports = new TTSService();
+

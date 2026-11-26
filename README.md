@@ -22,7 +22,7 @@ A production-grade, stateless Voice OBD (Outbound/Inbound) logic provider built 
 1.  **Clone the repository**:
     ```bash
     git clone <repository_url>
-    cd blazing-horizon
+    cd <folder_name>
     ```
 
 2.  **Install dependencies**:
